@@ -1,9 +1,10 @@
-; c64/standalone/main.s - Minimal ice-bridge PING tester ($0801 PRG)
+; c64/standalone/main.s - Hardware-safe ice-bridge PING tester ($0801 PRG)
 
 .import acia_init, acia_dial, frame_init, frame_send, frame_poll
 .import tx_chan, tx_cmd, tx_len, rx_len, rx_buf
 
 CHROUT = $FFD2
+JIFFY  = $A2
 
 .segment "LOADADDR"
     .word $0801
@@ -14,17 +15,24 @@ CHROUT = $FFD2
 @next:
     .word 0
 
+.segment "BSS"
+t_start: .res 1
+
 .segment "CODE"
 start:
     jsr acia_init
     jsr frame_init
 
-    ; Dial local host bridge (edit IP in dial_str for LAN tests)
+    ; Dial host bridge
     lda #<dial_str
     sta $FB
     lda #>dial_str
     sta $FC
     jsr acia_dial
+
+@retry:
+    lda #'.'                ; Visual heartbeat per attempt
+    jsr CHROUT
 
     ; Send CMD_PING on channel 0
     lda #$00
@@ -33,11 +41,22 @@ start:
     sta tx_len
     jsr frame_send
 
-    ; Wait for reply frame and print payload
+    ; Poll for ~1 second (60 jiffies) before retrying
+    lda JIFFY
+    sta t_start
 @wait:
     jsr frame_poll
+    bcs @got_reply
+    lda JIFFY
+    sec
+    sbc t_start
+    cmp #60
     bcc @wait
+    jmp @retry
 
+@got_reply:
+    lda #$0D
+    jsr CHROUT
     ldx #$00
 @print:
     cpx rx_len
@@ -53,4 +72,4 @@ start:
 
 .segment "RODATA"
 dial_str:
-    .byte "atdt 127.0.0.1:8080", 0  ; -t c64 maps lowercase to ASCII A-Z
+    .include "../../build/bridge_host.inc"
