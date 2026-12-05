@@ -1,0 +1,2 @@
+# Optional: uncomment when adding Ed25519 enclave signing
+# cryptography>=42.0.0
