@@ -88,7 +88,10 @@ frame_poll:
     bne @st1
     ; State 0: WAIT_SYNC
     cpy #FRAME_SYNC
-    bne @not_done
+    beq @sync_ok
+    clc
+    rts
+@sync_ok:
     lda #$00
     sta crc_val
     tya

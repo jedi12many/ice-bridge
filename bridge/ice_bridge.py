@@ -13,6 +13,7 @@ CMD_DATA = 0x02
 CMD_CLOSE = 0x03
 CMD_CRYPTO_HASH = 0x10
 CMD_RNG_BYTES = 0x13
+CMD_BURST_TEST = 0x14
 
 
 def crc8(data: bytes) -> int:
@@ -27,6 +28,16 @@ def crc8(data: bytes) -> int:
 def pack_frame(chan: int, cmd: int, payload: bytes) -> bytes:
     header = bytes([SYNC, chan & 0xFF, cmd & 0xFF, len(payload) & 0xFF])
     return header + payload + bytes([crc8(header + payload)])
+
+
+def build_burst_stream(chan: int, count: int, payload_len: int) -> bytes:
+    count = max(1, min(count, 255))
+    payload_len = max(1, min(payload_len, 240))
+    stream = bytearray()
+    for seq in range(count):
+        body = bytes([(seq + i) & 0xFF for i in range(payload_len)])
+        stream.extend(pack_frame(chan, CMD_BURST_TEST, body))
+    return bytes(stream)
 
 
 def recv_exact(conn: socket.socket, n: int) -> bytes:
@@ -68,6 +79,12 @@ def handle_client(conn: socket.socket, addr):
                 count = min(payload[0] if payload else 16, 240)
                 conn.sendall(pack_frame(chan, CMD_RNG_BYTES, os.urandom(count)))
                 print(f"[RNG] sent {count}B")
+            elif cmd == CMD_BURST_TEST:
+                count = payload[0] if len(payload) >= 1 else 24
+                plen = payload[1] if len(payload) >= 2 else 48
+                stream = build_burst_stream(chan, count, plen)
+                conn.sendall(stream)
+                print(f"[BURST] ch={chan} sent {count}x{plen}B ({len(stream)}B wire)")
             else:
                 print(f"[RX] ch={chan} cmd=0x{cmd:02X} len={length}")
     except EOFError:
