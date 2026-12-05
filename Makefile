@@ -1,7 +1,8 @@
+-include .env
+
 CA65        ?= ca65
 LD65        ?= ld65
 X64SC       ?= x64sc
-C64U_IP     ?= 10.0.0.89
 BRIDGE_PORT ?= 8080
 BRIDGE_HOST ?= 127.0.0.1:$(BRIDGE_PORT)
 
@@ -59,6 +60,10 @@ vice:
 
 c64u:
 	@set -e; \
+	if [ -z "$(C64U_IP)" ]; then \
+		echo "Error: C64U_IP is not set. Add C64U_IP=<ip> to .env or run: make c64u C64U_IP=<ip>" >&2; \
+		exit 1; \
+	fi; \
 	LAN_IP=$$($(PYTHON) tools/c64u_deploy.py --c64u $(C64U_IP) --print-lan-ip); \
 	echo "[ICE-BRIDGE] Building PRG for host $$LAN_IP:$(BRIDGE_PORT)"; \
 	rm -f $(BUILD)/bridge_host.inc; \
