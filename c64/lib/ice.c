@@ -70,6 +70,8 @@ char ice_banner[41];
 char ice_err_detail[41];
 
 static unsigned char link_up;
+static unsigned char seen_crc;
+void (*ice_crc_hook)(void);
 static unsigned char hello_ok, hello_err;
 static unsigned int last_rx, last_reack, ping_at;
 
@@ -294,10 +296,20 @@ static void dispatch(void)
 /* Process every complete frame waiting in the NMI ring. */
 static void service(void)
 {
-    while (ice_hw_next()) {
-        last_rx = ice_now();
-        dispatch();
-    }
+    unsigned char got;
+    do {
+        got = ice_hw_next();
+        if (rx_crcerr != seen_crc) {
+            seen_crc = rx_crcerr;
+            if (ice_crc_hook) {
+                ice_crc_hook();
+            }
+        }
+        if (got) {
+            last_rx = ice_now();
+            dispatch();
+        }
+    } while (got);
 }
 
 /* service() plus link supervision. */
@@ -347,6 +359,7 @@ unsigned char __fastcall__ ice_connect(const char* dial)
     ice_banner[0] = ice_err_detail[0] = 0;
 
     ice_hw_init();
+    seen_crc = 0;
     ice_hw_dial(dial);
 
     for (tries = 0; tries < HELLO_TRIES; ++tries) {

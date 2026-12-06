@@ -4,7 +4,7 @@
 .export frame_init, frame_send, frame_poll
 .export tx_chan, tx_cmd, tx_len, tx_buf
 .export rx_chan, rx_cmd, rx_len, rx_buf
-.export link_lost
+.export link_lost, rx_crcerr
 
 FRAME_SYNC    = $A5
 MAX_PAYLOAD   = 240
@@ -24,6 +24,7 @@ rx_buf:   .res MAX_PAYLOAD
 
 link_lost: .res 1           ; set to 1 when the modem prints NO CARRIER
 nc_idx:   .res 1            ; NO CARRIER matcher position
+rx_crcerr: .res 1           ; received frames dropped for a bad CRC (clamped at 255)
 
 rx_state: .res 1
 rx_idx:   .res 1
@@ -38,6 +39,7 @@ frame_init:
     sta rx_idx
     sta link_lost
     sta nc_idx
+    sta rx_crcerr
     rts
 
 ; Match non-frame bytes (Y) against "NO CARRIER", case-insensitively.
@@ -184,8 +186,14 @@ frame_poll:
     lda #$00
     sta rx_state
     cpy rx_crc
-    bne @not_done
+    bne @bad_crc
     sec
+    rts
+@bad_crc:
+    inc rx_crcerr
+    bne @not_done
+    dec rx_crcerr
+    clc
     rts
 @reset_rx:
     lda #$00

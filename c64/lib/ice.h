@@ -59,6 +59,19 @@ extern struct ice_stats ice_stats;
 extern char ice_banner[41];      /* bridge banner from HELLO (ASCII) */
 extern char ice_err_detail[41];  /* detail text of the last bridge ERROR (ASCII) */
 extern unsigned char rx_overrun; /* NMI ring bytes dropped (should stay 0) */
+extern unsigned char rx_hwerr;   /* bytes the 6551 flagged: overrun, framing, parity */
+extern unsigned char rx_crcerr;  /* received frames dropped for a bad CRC */
+extern unsigned char rx_peak;    /* most bytes ever waiting in the NMI ring */
+extern unsigned char rts_pauses; /* times RTS was dropped to pause the modem */
+
+/* Raw receive ring, for diagnostics: the bytes before rx_tail are the most
+ * recently parsed ones (until the NMI overwrites them). */
+extern unsigned char rx_ring[256];
+extern volatile unsigned char rx_head, rx_tail;
+
+/* Called from the library's receive loop right after a frame fails its CRC,
+ * while its raw bytes are still in rx_ring. NULL (the default) = off. */
+extern void (*ice_crc_hook)(void);
 
 /* Link */
 unsigned char __fastcall__ ice_connect(const char* dial);

@@ -50,14 +50,21 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=180.0)
     ap.add_argument("--bridge-port", type=int, default=8093)
     ap.add_argument("--modem-port", type=int, default=8083)
+    ap.add_argument("--test-port", type=int, default=7787,
+                    help="echo port; report is +1, talk +2 (apart from a manual `make testserver`)")
     ap.add_argument("--trace", action="store_true", help="run the bridge with --trace")
     ap.add_argument("--x64sc", default=os.environ.get("X64SC", "x64sc"))
     ap.add_argument("--no-build", action="store_true",
-                    help="use build/selftest.prg as is (it must dial --bridge-port)")
+                    help="use build/selftest.prg as is (built for --bridge-port and --test-port)")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
 
-    make = ["make", "selftest", f"BRIDGE_HOST=127.0.0.1:{a.bridge_port}"]
+    make = ["make", "selftest", f"BRIDGE_HOST=127.0.0.1:{a.bridge_port}",
+            f"TEST_ECHO=127.0.0.1:{a.test_port}", f"TEST_REPORT=127.0.0.1:{a.test_port + 1}"]
+    if not a.no_build:
+        # make here compares whole-second file times: a selftest.o built in the
+        # same second as the config change would count as up to date.
+        (ROOT / "build" / "obj" / "selftest.o").unlink(missing_ok=True)
     if not a.no_build and subprocess.run(make, cwd=ROOT, stdout=subprocess.DEVNULL).returncode:
         print("e2e: build failed")
         return 2
@@ -66,7 +73,10 @@ def main() -> int:
     report = echo = None
     elapsed = 0.0
     try:
-        ts, ts_log = start("testserver", [PY, "tools/testserver.py"])
+        ts, ts_log = start("testserver", [PY, "tools/testserver.py",
+                                              "--echo-port", str(a.test_port),
+                                              "--report-port", str(a.test_port + 1),
+                                              "--talk-port", str(a.test_port + 2)])
         br, br_log = start("bridge", [PY, "bridge/ice_bridge.py", "--port", str(a.bridge_port),
                                       "--allow-private", "--allow-ports", "*"]
                               + (["--trace"] if a.trace else []))
@@ -96,6 +106,8 @@ def main() -> int:
         report = wait_for(ts_log, r"REPORT (selftest .*)", a.timeout + 30)
         elapsed = time.time() - t0
         echo = wait_for(ts_log, r"ECHO closed: (\d+) bytes received, (.*)", 10)
+        if report:
+            wait_for(br_log, r"CLOSE ch=2", 30)   # lets any snapshot lines through
     finally:
         # VICE first, so the modem sees the link drop and logs its noise tally.
         for p in reversed(procs):
@@ -115,6 +127,9 @@ def main() -> int:
     print(f"  server: {echo.group(0) if echo else 'no echo verdict'}")
     print(f"  c64   : {report.group(1) if report else 'no report (see build/e2e/screen.png)'}")
     print(f"  time  : {elapsed:.1f} s wall clock")
+    snap = re.findall(r"REPORT ((?:snap .*)|[0-9a-f]{64})$", ts_log.read_text(errors="replace"), re.M)
+    if snap:
+        print(f"  snap  : {snap[0]} + {len(snap) - 1} hex line(s) in {ts_log}")
 
     ok = bool(report and "PASS" in report.group(1) and echo and echo.group(2) == "pattern OK")
     print("e2e: PASS" if ok else "e2e: FAIL")

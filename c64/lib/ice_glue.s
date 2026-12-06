@@ -4,11 +4,11 @@
 ; the driver returns status in the carry flag. These wrappers bridge the two.
 
 .import acia_init, acia_shutdown, acia_dial, acia_putc
-.import rx_head, rx_tail, rx_overrun
+.import rx_ring, rx_head, rx_tail, rx_overrun, rx_hwerr, rx_peak, rts_pauses
 .import frame_init, frame_send, frame_poll
 .import tx_chan, tx_cmd, tx_len, tx_buf
 .import rx_chan, rx_cmd, rx_len, rx_buf
-.import link_lost
+.import link_lost, rx_crcerr
 
 .export _ice_hw_init, _ice_hw_shutdown, _ice_hw_dial, _ice_hw_putc
 .export _ice_hw_send, _ice_hw_next
@@ -24,6 +24,13 @@
 .export _rx_buf := rx_buf
 .export _rx_overrun := rx_overrun
 .export _link_lost := link_lost
+.export _rx_hwerr := rx_hwerr
+.export _rx_peak := rx_peak
+.export _rts_pauses := rts_pauses
+.export _rx_crcerr := rx_crcerr
+.export _rx_ring := rx_ring
+.export _rx_head := rx_head
+.export _rx_tail := rx_tail
 
 .segment "CODE"
 

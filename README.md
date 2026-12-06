@@ -107,14 +107,39 @@ Measured in VICE (38400 baud, 100-byte writes, data echoed back):
 
 | line | result | throughput (both directions) |
 |------|--------|------------------------------|
-| clean | PASS, no retransmits | ~1630 B/s |
-| `--noise 0.002 --drop 0.001` (about 1 bad byte in 330) | PASS, 20-30 frames resent each way | ~260 B/s |
+| clean | PASS, no retransmits | ~1440 B/s |
+| `--noise 0.002 --drop 0.001` (about 1 bad byte in 330) | PASS, 20-30 frames resent each way | ~230 B/s |
 
 VICE passes serial bytes through its socket only once per video frame (20 ms),
 which adds several frames of delay to each round trip, so the clean-line number
 understates real hardware. The C64's sender waits for each frame's ACK before
 sending the next, so on a link with high latency, larger writes (up to 239
 bytes per frame) help.
+
+On a C64 Ultimate over Wi-Fi the same selftest runs at about 1190 B/s: the
+round trip is longer (median ~140 ms), so the stop-and-wait sender sets the
+pace there.
+
+## Diagnosing link errors
+The selftest's report ends in counters that say where bytes go wrong:
+
+- `crc`: frames the C64 dropped because their CRC failed (damaged in transit);
+- `hwerr`: bytes the 6551 itself flagged (overrun, framing, parity), i.e. the
+  C64 read them too late;
+- `ovr`: bytes dropped because the receive ring was full;
+- `peak`, `rts`: the ring's highest fill level and how often RTS paused the modem.
+
+When a frame fails its CRC, selftest also sends the 256 raw bytes around it as
+`snap` lines. With the bridge run with `--trace` (save its output with
+`2>&1 | tee build/trace.log`, and the test server's with `| tee build/report.log`):
+
+    python tools/tracestat.py build/trace.log           # losses, resends, round trips
+    python tools/snapdiff.py build/trace.log build/report.log   # what exactly was damaged
+
+That is how the C64U's byte losses were found: the driver used to poll the
+6551 status register while sending, and on the C64U a status read at the moment
+a byte arrives can swallow that byte's interrupt. The driver now times its
+writes instead (see `acia_putc` in `c64/drv/acia.s`).
 
 ## C64 Ultimate
 Set `C64U_IP` in `.env`, run `make bridge`, then:

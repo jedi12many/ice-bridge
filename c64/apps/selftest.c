@@ -25,8 +25,43 @@
 
 static unsigned char wbuf[BLOCK];  /* BLOCK <= 255 */
 static unsigned char rbuf[128];
-static char line[120];
+static char line[160];
 static char target[48];
+
+/* Raw bytes around the first frame that failed its CRC (see ice_crc_hook). */
+static unsigned char snap[256];
+static unsigned char snap_head, snap_tail, snapped;
+
+static void on_bad_crc(void)
+{
+    if (!snapped) {
+        snap_tail = rx_tail;
+        snap_head = rx_head;
+        memcpy(snap, rx_ring, 256);
+        snapped = 1;
+    }
+}
+
+/* Send the snapshot, oldest byte first, as hex lines on the report channel.
+ * "parsed" is how many of the 256 bytes the frame parser had consumed. */
+static void send_snapshot(void)
+{
+    unsigned char k, j, n;
+    n = sprintf(line, "snap parsed=%u", (unsigned char)(snap_tail - snap_head));
+    ice_p2a_str(line);
+    line[n++] = 0x0A;
+    ice_write(2, line, n);
+    for (k = 0; k < 8; ++k) {
+        n = 0;
+        for (j = 0; j < 32; ++j) {
+            n += sprintf(line + n, "%02x", snap[(unsigned char)(snap_head + k * 32 + j)]);
+        }
+        line[n++] = 0x0A;
+        line[n] = 0;
+        ice_p2a_str(line);
+        ice_write(2, line, n);
+    }
+}
 
 /* Byte i of the stream is lo(i) ^ hi(i) ^ $5A. Callers pass the low byte and
  * a precomputed hi(i) ^ $5A, which stays fixed within a 256-byte page. */
@@ -53,6 +88,7 @@ int main(void)
 
     cbm_k_bsout(0x0E);                  /* lowercase/uppercase charset */
     printf("%cice-bridge selftest (m3)\ndialing...\n", 0x93);
+    ice_crc_hook = on_bad_crc;
     r = ice_connect(ICE_DIAL);
     if (r != ICE_OK) {
         fail("connect", r);
@@ -120,19 +156,24 @@ int main(void)
     if (mismatch) {
         printf("%u bad bytes, first at %u\n", mismatch, bad_at);
     }
-    printf("retx=%u dup=%u gaps=%u pings=%u ovr=%u\n",
-           ice_stats.retx, ice_stats.dup, ice_stats.gaps, ice_stats.pings, rx_overrun);
+    printf("retx=%u dup=%u gaps=%u pings=%u\novr=%u hwerr=%u crc=%u peak=%u rts=%u\n",
+           ice_stats.retx, ice_stats.dup, ice_stats.gaps, ice_stats.pings,
+           rx_overrun, rx_hwerr, rx_crcerr, rx_peak, rts_pauses);
     ice_close(1);
 
     /* Report the verdict on a second channel (ASCII line for the harness). */
-    sprintf(line, "selftest %s bytes=%u jiffies=%u bps=%u bad=%u retx=%u dup=%u gaps=%u pings=%u ovr=%u",
+    sprintf(line, "selftest %s bytes=%u jiffies=%u bps=%u bad=%u retx=%u dup=%u gaps=%u pings=%u ovr=%u hwerr=%u crc=%u peak=%u rts=%u",
             mismatch ? "FAIL" : "PASS", recvd, ticks, bps, mismatch,
-            ice_stats.retx, ice_stats.dup, ice_stats.gaps, ice_stats.pings, rx_overrun);
+            ice_stats.retx, ice_stats.dup, ice_stats.gaps, ice_stats.pings,
+            rx_overrun, rx_hwerr, rx_crcerr, rx_peak, rts_pauses);
     ice_p2a_str(line);
     i = strlen(line);
     line[i++] = 0x0A;
     if (open_ascii(2, TEST_REPORT) == ICE_OK) {
         ice_write(2, line, i);
+        if (snapped) {
+            send_snapshot();
+        }
         ice_close(2);
     }
 
