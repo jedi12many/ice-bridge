@@ -5,6 +5,7 @@
 .import frame_init, frame_send, frame_poll
 .import tx_chan, tx_cmd, tx_len, tx_buf
 .import rx_chan, rx_cmd, rx_len, rx_buf
+.import print_str, print_hex
 
 CHROUT         = $FFD2
 JIFFY          = $A2
@@ -179,42 +180,10 @@ start:
     jsr acia_shutdown
     rts
 
-; Print null-terminated string at A (lo) / Y (hi)
-print_str:
-    sta $FB
-    sty $FC
-    ldy #$00
-@ps_loop:
-    lda ($FB),y
-    beq @ps_done
-    jsr CHROUT
-    iny
-    bne @ps_loop
-@ps_done:
-    rts
-
-; Print byte in A as 2 hex digits
-print_hex:
-    pha
-    lsr a
-    lsr a
-    lsr a
-    lsr a
-    tax
-    lda hex_tbl,x
-    jsr CHROUT
-    pla
-    and #$0F
-    tax
-    lda hex_tbl,x
-    jmp CHROUT
-
 .segment "RODATA"
 dial_str:
     .include "../../build/bridge_host.inc"
 
-hex_tbl:
-    .byte "0123456789abcdef"
 msg_frame:
     .byte "burst #", 0
 msg_ok:

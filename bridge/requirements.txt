@@ -1,2 +1,6 @@
+# Recommended: Mozilla CA bundle for CMD_OPEN TLS. Without it the bridge uses the
+# OS store only, which on Windows can miss roots (CERTIFICATE_VERIFY_FAILED).
+certifi>=2024.2.2
+
 # Optional: uncomment when adding Ed25519 enclave signing
 # cryptography>=42.0.0
