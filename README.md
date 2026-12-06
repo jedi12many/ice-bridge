@@ -39,6 +39,19 @@ Start the bridge in one terminal, then launch a PRG in VICE from another:
     make vice          # burst stress test
     make vice-fetch    # m2: fetch https://example.com/ to the screen
 
+To stop the bridge, type `q` and press Enter. Ctrl-C also works in PowerShell or
+cmd, but Git Bash's terminal (mintty) doesn't send it to native Windows programs.
+Add `BRIDGE_ARGS=--trace` to hex-dump every byte on the link.
+
+VICE connects straight to the bridge with no modem in the path. To test how
+the program copes with a real modem (command-mode echo, dial delay), as on the
+C64 Ultimate, put `tools/fake_modem.py` in between. Don't use `-warp` with it:
+the C64's retry timers would run out before the simulated dial (in real time)
+completes.
+
+    python tools/fake_modem.py --listen 8081 --dial-delay 1.5
+    x64sc -acia1 -acia1base 56832 -acia1mode 1 -myaciadev 0 -rsdev1 127.0.0.1:8081 +rsdev1ip232 -autostart build/icefetch.prg
+
 ## C64 Ultimate
 Set `C64U_IP` in `.env`, run `make bridge`, then:
 

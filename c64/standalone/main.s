@@ -60,7 +60,13 @@ start:
     sta t_start
 @wait:
     jsr frame_poll
-    bcs @got_reply
+    bcc @no_frame
+    lda rx_cmd              ; accept only a real PING reply: a modem in command
+    cmp #CMD_PING           ; mode (dialing) echoes our own empty PING back
+    bne @no_frame
+    lda rx_len
+    bne @got_reply
+@no_frame:
     lda JIFFY
     sec
     sbc t_start

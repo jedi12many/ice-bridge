@@ -15,6 +15,8 @@ import ipaddress
 import os
 import socket
 import ssl
+import sys
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -42,6 +44,7 @@ class Policy:
     only proxies to public addresses on web ports (no SSRF into the LAN)."""
     allowed_ports: frozenset[int] = frozenset({80, 443})
     allow_private: bool = False
+    trace: bool = False           # hex-dump raw link bytes
     tls_context: ssl.SSLContext | None = None
 
     def ssl_ctx(self) -> ssl.SSLContext:
@@ -110,6 +113,8 @@ class Session:
         self._last_bad = False
 
     def send(self, frame: bytes) -> None:
+        if self.policy.trace:
+            log(f"TX {len(frame):3}B {frame.hex(' ')}")
         if not self.writer.is_closing():
             self.writer.write(frame)
 
@@ -123,6 +128,8 @@ class Session:
                 data = await self.reader.read(4096)
                 if not data:
                     break
+                if self.policy.trace:
+                    log(f"RX {len(data):3}B {data.hex(' ')}")
                 for ev in self.parser.feed(data):
                     self.dispatch(ev)
         except (ConnectionError, asyncio.IncompleteReadError):
@@ -299,24 +306,54 @@ def main() -> None:
                    help="comma-separated outbound ports for CMD_OPEN ('*' = any)")
     p.add_argument("--allow-private", action="store_true",
                    help="allow CMD_OPEN to loopback/LAN/link-local addresses")
+    p.add_argument("--trace", action="store_true",
+                   help="hex-dump every byte received from / sent to the C64")
     args = p.parse_args()
 
     ports = frozenset() if args.allow_ports.strip() == "*" else frozenset(
         int(x) for x in args.allow_ports.split(",") if x.strip())
-    policy = Policy(allowed_ports=ports, allow_private=args.allow_private)
+    policy = Policy(allowed_ports=ports, allow_private=args.allow_private,
+                    trace=args.trace)
 
     async def run():
         server = await serve(args.host, args.port, policy)
+        stop = asyncio.Event()
+        watch_stdin_for_quit(asyncio.get_running_loop(), stop)
         log(f"Listening on {args.host}:{args.port} "
             f"(OPEN ports: {','.join(map(str, sorted(ports))) or 'any'}"
-            f"{', private ok' if policy.allow_private else ''})")
+            f"{', private ok' if policy.allow_private else ''})"
+            f" - type q + Enter (or Ctrl-C) to quit")
         async with server:
-            await server.serve_forever()
+            # Wake periodically: on Windows, Ctrl-C is only noticed when the
+            # event loop wakes up, so an idle serve_forever() never sees it.
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), 0.25)
+                except asyncio.TimeoutError:
+                    pass
+        log("Stopped")
 
     try:
         asyncio.run(run())
     except KeyboardInterrupt:
-        pass
+        log("Stopped (Ctrl-C)")
+
+
+def watch_stdin_for_quit(loop: asyncio.AbstractEventLoop, stop: asyncio.Event) -> None:
+    """Quit on a 'q' line. Git Bash's mintty often never delivers Ctrl-C to
+    native Windows programs, but typed lines still arrive on stdin."""
+    def reader():
+        try:
+            for line in sys.stdin:
+                if line.strip().lower() in ("q", "quit", "exit"):
+                    break
+            else:
+                return              # stdin closed (detached run): keep serving
+        except (OSError, ValueError):
+            return
+        loop.call_soon_threadsafe(stop.set)
+
+    threading.Thread(target=reader, name="stdin-quit", daemon=True).start()
 
 
 if __name__ == "__main__":

@@ -86,6 +86,8 @@ start:
     lda rx_cmd
     cmp #CMD_PING
     bne @ping_wait          ; ignore stray frames
+    lda rx_len              ; our PING is empty, so an empty PING is the
+    beq @ping_wait          ; modem echoing it back while it dials
     jmp linked
 @ping_retry:
     cmp #1
@@ -159,6 +161,11 @@ linked:
 @not_err:
     cmp #CMD_OPEN
     bne @open_wait
+    lda rx_len              ; the reply is exactly [status]; anything longer
+    cmp #1                  ; is our own OPEN echoed back
+    bne @open_wait
+    lda rx_buf
+    bne @open_wait          ; status != 0: not a success reply
 
     PRINT msg_connected
 

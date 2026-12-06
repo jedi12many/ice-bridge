@@ -4,6 +4,7 @@ CA65        ?= ca65
 LD65        ?= ld65
 X64SC       ?= x64sc
 BRIDGE_PORT ?= 8080
+BRIDGE_ARGS ?=
 BRIDGE_HOST ?= 127.0.0.1:$(BRIDGE_PORT)
 
 # m2 fetch demo target (baked into icefetch.prg)
@@ -80,7 +81,7 @@ test:
 	$(PYTHON) -m unittest discover -s tests -v
 
 bridge:
-	$(PYTHON) bridge/ice_bridge.py --port $(BRIDGE_PORT)
+	$(PYTHON) bridge/ice_bridge.py --port $(BRIDGE_PORT) $(BRIDGE_ARGS)
 
 vice:
 	@rm -f $(BUILD)/bridge_host.inc
