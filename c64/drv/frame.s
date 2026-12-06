@@ -9,6 +9,8 @@ FRAME_SYNC    = $A5
 MAX_PAYLOAD   = 240
 
 .segment "BSS"
+; NOTE: tx_* and rx_* must stay contiguous and in this order: the shard ABI
+; exports tx_chan / rx_chan as base pointers to {chan, cmd, len, buf[240]}.
 tx_chan:  .res 1
 tx_cmd:   .res 1
 tx_len:   .res 1
