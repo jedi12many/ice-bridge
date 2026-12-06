@@ -9,22 +9,49 @@ Ultimate's modem emulation) behaves differently:
     echoed or dropped rather than forwarded.
   - Only after CONNECT does it pass data through.
 Run this, point VICE's -rsdev1 at it, and the C64 sees those conditions.
+With --noise / --drop it also corrupts or loses bytes in data mode (both
+directions), like a bad phone line, to exercise the protocol's retransmission.
 
     python tools/fake_modem.py --listen 8081 --dial-delay 1.5
     x64sc ... -rsdev1 127.0.0.1:8081 ...   (PRG must dial the real bridge)
 """
 import argparse
 import asyncio
+import random
 
 
 def log(msg: str) -> None:
     print(f"[MODEM] {msg}", flush=True)
 
 
-async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+class Line:
+    """Byte-level line noise: flip one bit (noise) or lose the byte (drop)."""
+
+    def __init__(self, noise: float, drop: float, seed: int | None):
+        self.noise, self.drop = noise, drop
+        self.rng = random.Random(seed)
+        self.flipped = self.dropped = 0
+
+    def __call__(self, data: bytes) -> bytes:
+        if not (self.noise or self.drop):
+            return data
+        out = bytearray()
+        for b in data:
+            r = self.rng.random()
+            if r < self.drop:
+                self.dropped += 1
+                continue
+            if r < self.drop + self.noise:
+                b ^= 1 << self.rng.randrange(8)
+                self.flipped += 1
+            out.append(b)
+        return bytes(out)
+
+
+async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter, line: Line) -> None:
     try:
         while data := await src.read(4096):
-            dst.write(data)
+            dst.write(line(data))
             await dst.drain()
     except (ConnectionError, OSError):
         pass
@@ -33,6 +60,15 @@ async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
 
 
 async def session(c64_r, c64_w, args) -> None:
+    try:
+        await command_mode(c64_r, c64_w, args)
+    except (ConnectionError, OSError):
+        log("C64 detached")
+    finally:
+        c64_w.close()
+
+
+async def command_mode(c64_r, c64_w, args) -> None:
     log("C64 attached (command mode)")
     line = bytearray()
     while True:
@@ -67,7 +103,11 @@ async def session(c64_r, c64_w, args) -> None:
                     continue
                 log("CONNECT (data mode)")
                 c64_w.write(b"\r\nCONNECT\r\n")
-                await asyncio.gather(pipe(c64_r, bw), pipe(br, c64_w))
+                noise = Line(args.noise, args.drop, args.seed)
+                await asyncio.gather(pipe(c64_r, bw, noise), pipe(br, c64_w, noise))
+                if noise.flipped or noise.dropped:
+                    log(f"line noise: {noise.flipped} byte(s) corrupted, "
+                        f"{noise.dropped} dropped")
                 log("NO CARRIER")
                 return
             c64_w.write(b"\r\nOK\r\n")
@@ -81,11 +121,17 @@ async def main() -> None:
     p.add_argument("--listen", type=int, default=8081)
     p.add_argument("--dial-delay", type=float, default=1.5)
     p.add_argument("--no-echo", dest="echo", action="store_false")
+    p.add_argument("--noise", type=float, default=0.0,
+                   help="probability per byte of a flipped bit in data mode (e.g. 0.002)")
+    p.add_argument("--drop", type=float, default=0.0,
+                   help="probability per byte of losing it in data mode")
+    p.add_argument("--seed", type=int, default=None, help="RNG seed for repeatable noise")
     args = p.parse_args()
     server = await asyncio.start_server(
         lambda r, w: session(r, w, args), "127.0.0.1", args.listen)
     log(f"listening on 127.0.0.1:{args.listen} "
-        f"(echo={'on' if args.echo else 'off'}, dial delay {args.dial_delay}s)")
+        f"(echo={'on' if args.echo else 'off'}, dial delay {args.dial_delay}s, "
+        f"noise {args.noise}, drop {args.drop})")
     async with server:
         await server.serve_forever()
 

@@ -2,7 +2,7 @@
 ; Default base $DE00 (TeensyROM+, VICE, C64U).
 
 .export acia_init, acia_shutdown, acia_putc, acia_getc_nb, acia_puts, acia_dial
-.export rx_overrun
+.export rx_ring, rx_overrun, rx_hwerr, rx_peak, rts_pauses, rx_head, rx_tail
 
 ACIA_BASE = $DE00
 ACIA_DATA = ACIA_BASE + 0   ; R: RX byte, W: TX byte
@@ -11,7 +11,8 @@ ACIA_CMD  = ACIA_BASE + 2   ; Command register
 ACIA_CTRL = ACIA_BASE + 3   ; Control register
 
 STAT_RDRF = $08             ; Receive Data Register Full
-STAT_TDRE = $10             ; Transmit Data Register Empty
+STAT_TDRE = $10             ; Transmit Data Register Empty (unused: TX is timed, see acia_putc)
+STAT_ERRS = $07             ; Overrun | framing | parity error
 
 CMD_POLL  = $0B             ; DTR on, RX IRQ off, TX IRQ off, RTS on
 CMD_NMI   = $09             ; DTR on, RX IRQ on,  TX IRQ off, RTS on
@@ -27,7 +28,10 @@ rx_ring:     .res 256
 rx_head:     .res 1
 rx_tail:     .res 1
 rx_overrun:  .res 1
+rx_hwerr:    .res 1         ; bytes the 6551 flagged (overrun/framing/parity)
 rts_paused:  .res 1
+rx_peak:     .res 1         ; most bytes ever waiting in the ring
+rts_pauses:  .res 1         ; times RTS was dropped to pause the modem (clamped)
 old_nmi:     .res 2
 
 .segment "CODE"
@@ -46,6 +50,9 @@ acia_init:
     sta rx_head
     sta rx_tail
     sta rx_overrun
+    sta rx_hwerr
+    sta rx_peak
+    sta rts_pauses
     sta rts_paused
 
     ; Hook $0318/$0319 unless it already points to acia_nmi
@@ -116,6 +123,13 @@ acia_nmi:
     jmp (old_nmi)
 
 @read_byte:
+    txa
+    and #STAT_ERRS          ; byte damaged or one lost before it (NMI too late)
+    beq @stat_ok
+    inc rx_hwerr
+    bne @stat_ok
+    dec rx_hwerr            ; Clamp at 255
+@stat_ok:
     ldx rx_head
     txa
     clc
@@ -131,6 +145,10 @@ acia_nmi:
     lda rx_head
     sec
     sbc rx_tail
+    cmp rx_peak
+    bcc @no_peak
+    sta rx_peak
+@no_peak:
     cmp #RTS_HIGH
     bcc @exit_nmi
     lda rts_paused
@@ -139,6 +157,9 @@ acia_nmi:
     sta ACIA_CMD
     lda #$01
     sta rts_paused
+    inc rts_pauses
+    bne @exit_nmi
+    dec rts_pauses
     jmp @exit_nmi
 
 @overflow:
@@ -154,14 +175,31 @@ acia_nmi:
     rti
 
 ; Blocking send: A = byte to transmit. Preserves X and Y.
+;
+; Timed, not status-polled: write the byte, then wait one character time
+; (10 bits at 38400 baud = 260 us = 257 PAL / 266 NTSC cycles) so the next
+; write cannot overrun the transmitter. Polling ACIA_STAT for TDRE here races
+; the RX NMI: reading the status register clears the 6551's interrupt flag, so
+; a byte arriving at that instant may never raise its NMI and is overwritten
+; by the next one. The C64 Ultimate's 6551 shows exactly that under full-duplex
+; traffic (one byte lost, no overrun bit). Only the NMI handler reads status
+; now. NMIs during the delay only lengthen it, which is harmless.
+; Gap between two writes = this routine after the STA (~35 cycles + 5 per loop)
+; + the caller's own loop. The tightest caller is acia_puts (~16 cycles), so
+; 45 loops give >= 275 cycles everywhere; frame_send (CRC per byte) ~320.
+TX_DELAY = 45
 acia_putc:
-    pha
-@wait_tx:
-    lda ACIA_STAT
-    and #STAT_TDRE
-    beq @wait_tx
-    pla
     sta ACIA_DATA
+    pha
+    txa
+    pha
+    ldx #TX_DELAY
+@delay:
+    dex
+    bne @delay
+    pla
+    tax
+    pla
     rts
 
 ; Non-blocking receive from NMI ring: C=1 & A=byte if ready; C=0 if empty. Preserves Y.
