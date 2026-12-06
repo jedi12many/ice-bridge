@@ -5,7 +5,8 @@
  *
  * The driver entry points are assembly routines, not cc65 __fastcall__
  * functions: they take arguments in zero page ($FB/$FC) and return status in
- * the carry flag. Call them from C via small asm wrappers.
+ * the carry flag. C programs use the library in c64/lib/ice.h instead, which
+ * reaches them through c64/lib/ice_glue.s.
  */
 
 #include <stdint.h>
@@ -13,13 +14,15 @@
 #define ICE_SYNC            0xA5
 #define ICE_MAX_PAYLOAD     240
 #define ICE_NUM_CHANNELS    8      /* 0 = control, 1..7 = streams */
+#define ICE_PROTO_VERSION   2
 
 /* Commands */
 #define ICE_CMD_PING        0x00
 #define ICE_CMD_OPEN        0x01
 #define ICE_CMD_DATA        0x02
 #define ICE_CMD_CLOSE       0x03
-#define ICE_CMD_CREDIT      0x04
+#define ICE_CMD_ACK         0x04   /* [next][window][flags] */
+#define ICE_CMD_HELLO       0x05   /* [version] / [version][max_payload] banner */
 #define ICE_CMD_CRYPTO_HASH 0x10
 #define ICE_CMD_CRYPTO_SIGN 0x11
 #define ICE_CMD_RNG_BYTES   0x13
@@ -31,7 +34,7 @@
 #define ICE_OPEN_TLS        0x01
 
 /* CMD_ERROR codes: payload = [orig_cmd, code, ascii detail...] */
-#define ICE_ERR_CRC         0x01
+#define ICE_ERR_CRC         0x01   /* protocol v1 only */
 #define ICE_ERR_UNKNOWN_CMD 0x02
 #define ICE_ERR_BAD_CHAN    0x03
 #define ICE_ERR_CHAN_BUSY   0x04
@@ -40,6 +43,7 @@
 #define ICE_ERR_TLS         0x07
 #define ICE_ERR_BAD_PAYLOAD 0x08
 #define ICE_ERR_NOT_OPEN    0x09
+#define ICE_ERR_VERSION     0x0A
 
 /* CMD_CLOSE reasons (host -> C64) */
 #define ICE_CLOSE_REQUESTED    0x00

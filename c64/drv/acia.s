@@ -2,7 +2,7 @@
 ; Default base $DE00 (TeensyROM+, VICE, C64U).
 
 .export acia_init, acia_shutdown, acia_putc, acia_getc_nb, acia_puts, acia_dial
-.export rx_overrun
+.export rx_overrun, rx_head, rx_tail
 
 ACIA_BASE = $DE00
 ACIA_DATA = ACIA_BASE + 0   ; R: RX byte, W: TX byte
